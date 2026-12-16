@@ -3,7 +3,18 @@ import SwiftUI
 import Charts
 import TokenEspresso
 
+private let predictionLowerLineColor = Color(red: 0.063, green: 0.725, blue: 0.506)
+
 public struct UsageHistoryChart: View {
+    private var colorsProjectionByLimit = false
+
+    /// Color the entire single-line forecast red above 100% and green otherwise.
+    public func projectionColorByLimit(_ enabled: Bool = true) -> Self {
+        var chart = self
+        chart.colorsProjectionByLimit = enabled
+        return chart
+    }
+
     let samples: [QuotaSample]
     let projection: QuotaProjection
     let snapshot: RateLimitSnapshot?
@@ -219,6 +230,11 @@ public struct UsageHistoryChart: View {
             current: current,
             projected: projected
         )
+
+        if colorsProjectionByLimit {
+            let color: Color = projected > 100 ? .red : predictionLowerLineColor
+            return [ProjectionSegment(id: "projected", color: color, points: [startPoint, visibleEndPoint])]
+        }
 
         if current >= 100 {
             return [ProjectionSegment(id: "projected-over", color: Color.red.opacity(0.6), points: [startPoint, visibleEndPoint])]
@@ -841,10 +857,6 @@ private struct CycleForecastCorridorOverlay: View {
 
     private var predictionFillColor: Color {
         Color(red: 0.12, green: 0.56, blue: 0.94)
-    }
-
-    private var predictionLowerLineColor: Color {
-        Color(red: 0.063, green: 0.725, blue: 0.506)
     }
 
     private var predictionUpperLineColor: Color {
