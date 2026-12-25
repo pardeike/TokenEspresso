@@ -129,6 +129,8 @@ public struct QuotaSnapshotContinuityBootstrap: Equatable, Sendable {
 public struct QuotaSnapshotContinuityPolicy: Sendable {
     public static let requiredConfirmationCount = 3
     public static let requiredConfirmationDuration: TimeInterval = 90
+    /// Lower readings must last this long before they prove that the provider gave an allowance back.
+    public static let returnedAllowanceDuration: TimeInterval = 9 * 60
 
     public private(set) var trustedSnapshot: RateLimitSnapshot?
     private var resetCandidateObservations: [QuotaSnapshotObservation] = []
@@ -185,10 +187,7 @@ public struct QuotaSnapshotContinuityPolicy: Sendable {
                 if trustedSnapshotIsCorroborated == false {
                     return evaluateUncorroboratedBaselineRecovery(observation)
                 }
-                // Weekly usage is monotonic within a known reset window. Repeated
-                // lower values are not reset evidence and must not become trusted.
-                clearCandidates()
-                return .pending
+                return evaluateReturnedAllowance(observation)
             }
         }
 
@@ -286,6 +285,31 @@ public struct QuotaSnapshotContinuityPolicy: Sendable {
         trustedSnapshot = observation.snapshot
         trustedSnapshotIsCorroborated = true
         uncorroboratedTrustedObservation = nil
+        trustedSnapshotCapturedAt = observation.capturedAt
+        clearCandidates()
+        return .accepted(accepted)
+    }
+
+    /// Usage never falls inside a window, unless the provider gives an allowance back and keeps the reset date.
+    /// A run of lower readings that never falls proves it. A stale or wrong answer ends sooner.
+    private mutating func evaluateReturnedAllowance(
+        _ observation: QuotaSnapshotObservation
+    ) -> QuotaSnapshotContinuityDecision {
+        increaseCandidateObservations = []
+        if let candidate = resetCandidateObservations.last,
+           Self.canCorroborateIncrease(observation.snapshot, after: candidate.snapshot) {
+            resetCandidateObservations.append(observation)
+        } else {
+            resetCandidateObservations = [observation]
+        }
+        guard let first = resetCandidateObservations.first,
+              resetCandidateObservations.count >= Self.requiredConfirmationCount,
+              observation.capturedAt.timeIntervalSince(first.capturedAt) >= Self.returnedAllowanceDuration else {
+            return .pending
+        }
+
+        let accepted = resetCandidateObservations
+        trustedSnapshot = observation.snapshot
         trustedSnapshotCapturedAt = observation.capturedAt
         clearCandidates()
         return .accepted(accepted)

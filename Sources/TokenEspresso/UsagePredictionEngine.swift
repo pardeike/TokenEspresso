@@ -46,6 +46,19 @@ public struct UsagePrediction: Sendable {
 public enum UsagePredictionEngine {
     public static func evaluate(snapshot: RateLimitSnapshot?, samples: [QuotaSample],
                                 now: Date = Date(), policy: UsagePredictionPolicy = .display) -> UsagePrediction {
+        guard let returned = ReturnedAllowance(snapshot: snapshot, samples: samples, now: now) else {
+            return evaluateRising(snapshot: snapshot, samples: samples, now: now, policy: policy)
+        }
+        let joined = evaluateRising(snapshot: returned.joinedSnapshot, samples: returned.joined, now: now, policy: policy)
+        var evidence = joined.evidence
+        evidence.recentRatePercentPointsPerHour = evidence.recentRatePercentPointsPerHour.map(returned.points)
+        evidence.rejectedSampleCount = samples.count - evidence.sampleCount
+        return UsagePrediction(projection: joined.projection.converted(returned.percent), evidence: evidence,
+            samples: joined.samples.isEmpty ? [] : returned.reported)
+    }
+
+    private static func evaluateRising(snapshot: RateLimitSnapshot?, samples: [QuotaSample],
+                                       now: Date, policy: UsagePredictionPolicy) -> UsagePrediction {
         var evidence = UsagePredictionEvidence()
         let current = snapshot?.secondary?.usedPercent ?? 0
         let empty = QuotaProjection(currentUsedPercent: current, idealUsedPercent: nil,
